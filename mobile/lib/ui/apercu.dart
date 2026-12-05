@@ -31,7 +31,7 @@ class Apercu extends StatefulWidget {
   State<Apercu> createState() => _ApercuState();
 }
 
-class _ApercuState extends State<Apercu> {
+class _ApercuState extends State<Apercu> with WidgetsBindingObserver {
   VideoPlayerController? _ctrl;
   analyse.SourceApercu? _source;
   List<analyse.SourceApercu> _qualites = const [];
@@ -39,16 +39,23 @@ class _ApercuState extends State<Apercu> {
   bool _charge = false, _controles = true, _enPleinEcran = false;
   String? _erreur;
   Timer? _masquer;
+  StreamSubscription<void>? _aboEcran;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _aboEcran = Natif.ecranEteint.listen((_) {
+      if (!_enPleinEcran) _ctrl?.pause();
+    });
     onglet.addListener(_ongletChange);
     if (widget.auto && !widget.v.direct) WidgetsBinding.instance.addPostFrameCallback((_) => _lancer());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _aboEcran?.cancel();
     onglet.removeListener(_ongletChange);
     _masquer?.cancel();
     final c = _ctrl;
@@ -57,6 +64,13 @@ class _ApercuState extends State<Apercu> {
       c?.dispose();
     }
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_enPleinEcran && (state == AppLifecycleState.inactive || state == AppLifecycleState.paused)) {
+      _ctrl?.pause();
+    }
   }
 
   void _majCtrl() {
@@ -176,7 +190,7 @@ class _ApercuState extends State<Apercu> {
 
     if (c == null || !c.value.isInitialized) {
       await ouvrirLecteurStream(context, entrees: const [], resumeInitial: resume);
-      await Natif.orientationLecteur(0);
+      await Natif.orientationLecteur(-1);
       return;
     }
 
@@ -201,7 +215,7 @@ class _ApercuState extends State<Apercu> {
         retourSrc = src;
       },
     );
-    await Natif.orientationLecteur(0);
+    await Natif.orientationLecteur(-1);
     if (!mounted) {
       retourCtrl?.dispose();
       return;

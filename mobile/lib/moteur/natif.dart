@@ -35,6 +35,7 @@ class Natif {
   static final _partages = StreamController<String>.broadcast();
   static final _commandesMedia = StreamController<({String action, int position})>.broadcast();
   static final _pip = StreamController<bool>.broadcast();
+  static final _ecranEteint = StreamController<void>.broadcast();
   static final _installations = StreamController<String>.broadcast();
   static StreamSubscription? _abonnement;
 
@@ -52,6 +53,9 @@ class Natif {
 
   /// Entrée / sortie du mode image dans l'image.
   static Stream<bool> get pipEtat => _pip.stream;
+
+  /// Émis dès que l'écran du téléphone s'éteint (bouton power ou mise en veille).
+  static Stream<void> get ecranEteint => _ecranEteint.stream;
 
   static Future<void> init() async {
     _abonnement ??= _flux.receiveBroadcastStream().listen((e) {
@@ -74,6 +78,8 @@ class Natif {
         _installations.add('${m['message']}');
       } else if (m['type'] == 'pip') {
         _pip.add(m['actif'] == true);
+      } else if (m['type'] == 'ecranEteint') {
+        _ecranEteint.add(null);
       }
     });
     final r = await _canal.invokeMapMethod<String, dynamic>('init');

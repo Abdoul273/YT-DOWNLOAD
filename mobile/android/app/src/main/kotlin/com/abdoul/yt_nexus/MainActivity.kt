@@ -1,10 +1,13 @@
 package com.abdoul.yt_nexus
 
+import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Context
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageInstaller
 import android.content.res.Configuration
@@ -58,6 +61,14 @@ class MainActivity : FlutterActivity() {
     private var egaliseur: Equalizer? = null
     private var basses: BassBoost? = null
     private var amplificateur: LoudnessEnhancer? = null
+    private val recepteurEcran = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                emettre(mapOf("type" to "ecranEteint"))
+            }
+        }
+    }
+    private var recepteurEcranEnregistre = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -81,6 +92,36 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         partageEnAttente = textePartage(intent)
         telechargementsEnAttente = intent?.getBooleanExtra("ouvrirTelechargements", false) == true
+        try {
+            val filtre = IntentFilter(Intent.ACTION_SCREEN_OFF)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(recepteurEcran, filtre, RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(recepteurEcran, filtre)
+            }
+            recepteurEcranEnregistre = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onDestroy() {
+        if (recepteurEcranEnregistre) {
+            try {
+                unregisterReceiver(recepteurEcran)
+            } catch (_: Throwable) {
+            }
+            recepteurEcranEnregistre = false
+        }
+        try {
+            egaliseur?.release()
+            basses?.release()
+            amplificateur?.release()
+        } catch (_: Throwable) {
+        }
+        egaliseur = null
+        basses = null
+        amplificateur = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -270,8 +311,9 @@ class MainActivity : FlutterActivity() {
             }
             "reseau" -> res.success(typeReseau())
             "orientationLecteur" -> {
-                // Le capteur autorise le retournement même si la rotation système est désactivée.
+                // -1 rend la main au système ; 0 capteur libre, 1 portrait, 2 paysage deux sens.
                 requestedOrientation = when (appel.argument<Int>("mode")) {
+                    -1 -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR

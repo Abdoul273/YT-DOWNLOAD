@@ -174,14 +174,33 @@ const argsAudioPubliable = '-c:a aac -b:a 192k -ar 48000 -ac 2';
 class SousTitres {
   final List<String> manuels;
   final bool auto, autoFr;
-  const SousTitres(this.manuels, this.auto, this.autoFr);
+  final List<String> autoNatifs;
+  const SousTitres(this.manuels, this.auto, this.autoFr, [this.autoNatifs = const []]);
 }
 
 SousTitres sousTitresDispo(Json info) {
   final manuels = ((info['subtitles'] as Map?) ?? {}).keys.cast<String>().where((c) => c != 'live_chat').toList()
     ..sort();
-  final auto = ((info['automatic_captions'] as Map?) ?? {}).keys.cast<String>();
-  return SousTitres(manuels, auto.isNotEmpty, auto.any((c) => langues.memeLangue(c, 'fr')));
+  final autoMap = ((info['automatic_captions'] as Map?) ?? const {});
+  final auto = autoMap.keys.cast<String>().where((c) => c != 'live_chat').toList();
+  final natifs = <String>{};
+  for (final e in autoMap.entries) {
+    final k = '${e.key}';
+    if (k == 'live_chat') continue;
+    final liste = e.value;
+    final traduit = liste is List &&
+        liste.isNotEmpty &&
+        liste.every((item) =>
+            item is Map &&
+            (item['traduit'] == true || '${item['url'] ?? ''}'.contains('tlang=')));
+    if (k.endsWith('-orig')) {
+      natifs.add(k.substring(0, k.length - 5));
+    } else if (!traduit) {
+      natifs.add(k);
+    }
+  }
+  final listeNatifs = natifs.toList()..sort();
+  return SousTitres(manuels, auto.isNotEmpty, auto.any((c) => langues.memeLangue(c, 'fr')), listeNatifs);
 }
 
 class SelectionFormats {
@@ -325,11 +344,20 @@ SelectionFormats? resoudreFormatsSelection(
     return depuisListe(choisis);
   }
 
-  // Repli : flux déjà multiplexé (ex. format 18 en secours mobile ou vidéo sans flux séparés)
-  final muxes = pool.where((f) => estVideo(f) && !_aucun(f['acodec'])).where((f) {
+  // Repli : flux déjà multiplexé (ex. format 18 en secours mobile ou variantes HLS HD de web_embedded)
+  final muxesBruts = pool.where((f) => estVideo(f) && !_aucun(f['acodec'])).where((f) {
     final h = _hauteurFormat(f);
     return maxH == null || h == 0 || h <= maxH;
   }).toList();
+  final muxesTous = tous.where((f) => estVideo(f) && !_aucun(f['acodec'])).where((f) {
+    final h = _hauteurFormat(f);
+    return maxH == null || h == 0 || h <= maxH;
+  }).toList();
+  final maxHBrut = muxesBruts.fold(0, (m, f) => _hauteurFormat(f) > m ? _hauteurFormat(f) : m);
+  final maxHTous = muxesTous.fold(0, (m, f) => _hauteurFormat(f) > m ? _hauteurFormat(f) : m);
+  // Si seuls des flux progressifs basse résolution (ex. 360p) sont en brut mais que du HLS HD existe,
+  // autoriser les variantes HLS pour honorer la qualité demandée.
+  final muxes = (maxHTous > maxHBrut && (maxH == null || maxH > maxHBrut)) ? muxesTous : muxesBruts;
   if (muxes.isNotEmpty) {
     muxes.sort((a, b) => scoreVideo(b).compareTo(scoreVideo(a)));
     return depuisListe([muxes.first]);

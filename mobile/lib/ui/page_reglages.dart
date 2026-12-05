@@ -24,7 +24,8 @@ Future<bool> modifierCookies(BuildContext context) async {
   if (!context.mounted) return false;
   final c = context.c;
   final ctrl = TextEditingController(text: texte);
-  final ok = await showModalBottomSheet<bool>(
+  try {
+    final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
@@ -109,12 +110,15 @@ Future<bool> modifierCookies(BuildContext context) async {
       ),
     ),
   );
-  final contenu = ctrl.text;
-  if (ok == true) {
-    await reglages.enregistrerCookies(contenu);
-    if (context.mounted) toast(context, contenu.trim().isEmpty ? 'Cookies effacés' : 'Cookies enregistrés');
+    final contenu = ctrl.text;
+    if (ok == true) {
+      await reglages.enregistrerCookies(contenu);
+      if (context.mounted) toast(context, contenu.trim().isEmpty ? 'Cookies effacés' : 'Cookies enregistrés');
+    }
+    return ok == true && contenu.trim().isNotEmpty;
+  } finally {
+    ctrl.dispose();
   }
-  return ok == true && contenu.trim().isNotEmpty;
 }
 
 class PageReglages extends StatefulWidget {
@@ -267,6 +271,7 @@ class _PageReglagesState extends State<PageReglages> {
 
   Future<void> _viderTemporaires() async {
     final n = gestionnaire.viderTemporaires();
+    if (!mounted) return;
     setState(() => _temporaires = 0);
     toast(context, n > 0 ? '${formaterTaille(n)} libérés' : 'Rien à nettoyer');
   }

@@ -347,7 +347,7 @@ class Gestionnaire extends ChangeNotifier {
     final audio = await Natif.extraireAudio(uri: f.uri, titre: source.titre, format: format);
     final cree = Tache(
       source.url,
-      {...source.options, 'type': 'audio', 'audio_format': format, 'extrait_de': source.id},
+      {...source.options, 'type': 'audio', 'format_audio': format, 'audio_format': format, 'extrait_de': source.id},
       titre: source.titre,
       miniature: source.miniature,
       chaine: source.chaine,
@@ -566,6 +566,7 @@ class Gestionnaire extends ChangeNotifier {
   void relancer(String id) {
     final t = _get(id);
     if (t == null || enCours.contains(t.statut)) return;
+    analyse.oublier(t.url);
     t
       ..tentatives = 0
       ..statut = 'en_attente'
@@ -869,7 +870,8 @@ class Gestionnaire extends ChangeNotifier {
         continue;
       }
       if (passagere && t.tentatives <= relances) {
-        if (bloqueeOu403) clientSecours = true;
+        // Alterner Innertube (visitorData frais) et client de secours en cas de 403/blocage répété.
+        if (bloqueeOu403) clientSecours = !clientSecours;
         final attente = min(60, 5 * pow(2, t.tentatives - 1).toInt());
         t
           ..statut = 'attente_relance'
@@ -1051,25 +1053,38 @@ class Gestionnaire extends ChangeNotifier {
         msg = 'Pas de doublage ${langues.nom(langue).toLowerCase()} sur YouTube pour cette vidéo';
       }
     }
+    final stDispo = formats.sousTitresDispo(info);
     final secours = piste == null &&
+        originale != null &&
         langue != 'original' &&
         !langues.memeLangue(originale, langue) &&
         o['type'] != 'audio' &&
-        reglages['sous_titres_secours'] == true;
+        reglages['sous_titres_secours'] == true &&
+        (stDispo.manuels.any((m) => langues.memeLangue(m, langue)) ||
+            stDispo.autoNatifs.any((a) => langues.memeLangue(a, langue)));
     if (secours) msg += publiable ? ' → sous-titres en fichier .srt' : ' → sous-titres intégrés';
     if (convVideo) msg += '${msg.isEmpty ? '' : ' · '}Conversion H.264 pour TikTok / YouTube (plus long)';
 
     // En mode audio seul : si des sous-titres synchronisés sont sélectionnés (ou en téléchargement de playlist
     // quand la vidéo possède des sous-titres YouTube), on les récupère en .srt pour l'onglet Paroles du lecteur.
-    final stDispo = formats.sousTitresDispo(info);
+    // On évite les traductions tlang= (fréquemment refusées en HTTP 429 par YouTube) lorsqu'une piste native existe.
     final stExplicites = o['sous_titres'] as List?;
     var stAudioAuto = false;
     final stAudioLangs = <String>[];
     if (o['type'] == 'audio') {
       if (stExplicites != null) {
-        stAudioLangs.addAll(stExplicites.cast<String>());
-        stAudioAuto = o['sous_titres_auto'] == true;
-      } else if (reglages['paroles_audio'] != false && (stDispo.manuels.isNotEmpty || stDispo.auto)) {
+        final choisies = stExplicites.cast<String>();
+        final dispoManuels = stDispo.manuels;
+        final dispoAutoNatifs = stDispo.autoNatifs;
+        for (final code in choisies) {
+          if (dispoManuels.any((m) => langues.memeLangue(m, code))) {
+            stAudioLangs.add(code);
+          } else if (o['sous_titres_auto'] == true && dispoAutoNatifs.any((a) => langues.memeLangue(a, code))) {
+            stAudioLangs.add(code);
+            stAudioAuto = true;
+          }
+        }
+      } else if (reglages['paroles_audio'] != false && (stDispo.manuels.isNotEmpty || stDispo.autoNatifs.isNotEmpty)) {
         final cibleLang = langues.base(piste ?? originale ?? (langue == 'original' ? 'fr' : langue));
         final prefLang = langues.base(langue == 'original' ? 'fr' : langue);
         for (final m in stDispo.manuels) {
@@ -1078,12 +1093,12 @@ class Gestionnaire extends ChangeNotifier {
         if (stAudioLangs.isEmpty && stDispo.manuels.isNotEmpty) {
           stAudioLangs.add(stDispo.manuels.first);
         }
-        if (stAudioLangs.isEmpty && stDispo.auto) {
-          stAudioLangs.addAll({cibleLang, prefLang});
+        if (stAudioLangs.isEmpty && stDispo.autoNatifs.isNotEmpty) {
+          stAudioLangs.add(stDispo.autoNatifs.first);
           stAudioAuto = true;
         }
       }
-      if (stAudioLangs.isNotEmpty || stAudioAuto) {
+      if (stAudioLangs.isNotEmpty) {
         msg += '${msg.isEmpty ? '' : ' · '}🎤 Paroles synchronisées (.srt)';
       }
     }
@@ -1157,6 +1172,9 @@ class Gestionnaire extends ChangeNotifier {
     final conteneur = (o['conteneur'] ?? r['conteneur']) as String;
     final cmd = <String>[
       '--load-info-json', cheminInfo, '--ignore-config', '--no-simulate',
+      // Un échec de sous-titre (HTTP 429 sur timedtext) ne doit jamais abandonner le info.json
+      // ni déclencher une ré-extraction web bloquée par YouTube (anti-robot).
+      '--ignore-errors',
       '-f', sel, '-S', tri.join(','),
       '-P', t.dossierTravail, '-o', r['modele_nom'] as String,
       '--quiet', '--progress', '--newline', '--no-warnings', '--no-mtime', '--no-playlist',
@@ -1168,6 +1186,7 @@ class Gestionnaire extends ChangeNotifier {
       '--retry-sleep', 'http:exp=1:30', '--retry-sleep', 'fragment:exp=1:30',
       '--socket-timeout', '30', '--trim-filenames', '120',
       ...r.argsAuth(),
+      ...analyse.argsClientsYoutube(t.url),
     ];
     if ((r['limite_vitesse'] as String).isNotEmpty) cmd.addAll(['-r', r['limite_vitesse']]);
     if (r['metadonnees'] == true) {
@@ -1280,9 +1299,10 @@ class Gestionnaire extends ChangeNotifier {
     } catch (_) {
       return false;
     }
-    var idx = t.parties.indexWhere((part) => part.$1 == formatId);
-    if (idx < 0) idx = 0;
-    final n = max(1, t.parties.length);
+    final idxBrut = t.parties.indexWhere((part) => part.$1 == formatId);
+    final correspond = idxBrut >= 0;
+    final idx = correspond ? idxBrut : 0;
+    final n = correspond ? max(1, t.parties.length) : 1;
     var totalPart = ((p['total_bytes'] ?? p['total_bytes_estimate'] ?? 0) as num).toInt();
     var fait = ((p['downloaded_bytes'] ?? 0) as num).toInt();
     if (p['status'] == 'finished') {
@@ -1290,9 +1310,9 @@ class Gestionnaire extends ChangeNotifier {
       fait = totalPart;
     }
     final tailles = [for (final part in t.parties) part.$2];
-    if (idx < tailles.length && totalPart > 0) tailles[idx] = totalPart;
+    if (correspond && idx < tailles.length && totalPart > 0) tailles[idx] = totalPart;
     double prog;
-    if (t.parties.isNotEmpty && tailles.every((x) => x > 0)) {
+    if (correspond && t.parties.isNotEmpty && tailles.every((x) => x > 0)) {
       final total = tailles.fold(0, (a, b) => a + b);
       final avant = tailles.take(idx).fold(0, (a, b) => a + b);
       prog = (avant + fait) / total * 100;
@@ -1302,14 +1322,16 @@ class Gestionnaire extends ChangeNotifier {
     } else {
       final frac = totalPart > 0 ? fait / totalPart : 0;
       prog = (idx + frac) / n * 100;
-      t.telecharge = fait;
+      t
+        ..telecharge = fait
+        ..total = totalPart > 0 ? totalPart : t.total;
     }
     t.progression = (max(t.statut == 'telechargement' ? t.progression : 0, min(prog, 99.5)) * 10).round() / 10;
     t.vitesse = ((p['speed'] ?? 0) as num).toDouble();
     num? eta = p['eta'] as num?;
     if (t.vitesse > 0 && t.total > 0) eta = max(0, (t.total - t.telecharge) / t.vitesse);
     t.eta = eta?.toInt();
-    final lib = idx < t.parties.length ? t.parties[idx].$3 : 'Téléchargement';
+    final lib = correspond && idx < t.parties.length ? t.parties[idx].$3 : 'Téléchargement';
     t
       ..phase = n > 1 ? '$lib (${idx + 1}/$n)' : lib
       ..statut = 'telechargement';

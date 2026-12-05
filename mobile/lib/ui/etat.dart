@@ -13,6 +13,10 @@ final intercepteursRetour = <bool Function()>[];
 /// Lien(s) à analyser dans l'onglet Vidéo (partage, recherche, presse-papiers).
 final lienAAnalyser = ValueNotifier<String?>(null);
 
+/// Vrai tant que le lecteur vidéo plein écran est ouvert (empêche le moteur audio
+/// d'intercepter les commandes de la notification ou des écouteurs).
+bool lecteurVideoActif = false;
+
 void ouvrirLien(String texte) {
   lienAAnalyser.value = null;
   lienAAnalyser.value = texte;

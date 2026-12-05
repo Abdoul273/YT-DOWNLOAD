@@ -309,7 +309,7 @@ void main() {
     });
 
     final info = await analyse.infoComplete('https://www.youtube.com/watch?v=XqZsoesa55w');
-    expect(info['_source_client'], anyOf('ANDROID', 'IOS'));
+    expect(info['_source_client'], anyOf('ANDROID_VR', 'ANDROID', 'IOS'));
     expect((info['formats'] as List), isNotEmpty);
   });
 
@@ -512,9 +512,18 @@ void main() {
     expect(execs.where((a) => '${a.arguments['id']}'.endsWith('-sim')), isEmpty);
     expect(execs, hasLength(1));
     final args = (execs.single.arguments['args'] as List).cast<String>();
+    expect(args, contains('--ignore-errors'));
     final idxF = args.indexOf('-f');
     expect(idxF, greaterThanOrEqualTo(0));
     expect(args[idxF + 1], startsWith('137+'));
     expect(g.taches.single.parties.map((p) => p.$1), contains('137'));
+  });
+
+  test('Sous-titres : les traductions tlang= sont distinguées des pistes ASR natives', () {
+    final info = innertube.construireInfoDepuisPlayer(_playerExemple(multiAudio: false), urlOrigine: 'https://youtu.be/0e3GPea1Tyg');
+    final st = formats.sousTitresDispo(info);
+    expect(st.manuels, contains('fr'));
+    expect(st.autoNatifs, contains('en'));
+    expect(st.autoNatifs, isNot(contains('es')));
   });
 }

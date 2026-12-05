@@ -38,19 +38,24 @@ class _PageRechercheState extends State<PageRecherche> {
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() => setState(() {}));
+    _focus.addListener(_focusChange);
     onglet.addListener(_ongletChange);
     gouts.addListener(_majGouts);
   }
 
   @override
   void dispose() {
+    _focus.removeListener(_focusChange);
     onglet.removeListener(_ongletChange);
     gouts.removeListener(_majGouts);
     _delai?.cancel();
     _champ.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _focusChange() {
+    if (mounted) setState(() {});
   }
 
   void _majGouts() {
@@ -97,11 +102,11 @@ class _PageRechercheState extends State<PageRecherche> {
     });
     try {
       final r = await analyse.rechercher(q, _filtres);
-      if (jeton == _jeton) setState(() => _resultats = r);
+      if (mounted && jeton == _jeton) setState(() => _resultats = r);
     } catch (e) {
-      if (jeton == _jeton) setState(() => _erreur = '$e');
+      if (mounted && jeton == _jeton) setState(() => _erreur = '$e');
     } finally {
-      if (jeton == _jeton) setState(() => _charge = false);
+      if (mounted && jeton == _jeton) setState(() => _charge = false);
     }
   }
 
@@ -544,7 +549,8 @@ Tache? _tacheExistantePourUrl(String url, String type) {
   for (final t in gestionnaire.taches) {
     if (Gestionnaire.cleVideo(t.url) != cle) continue;
     final tType = (t.options['type'] ?? 'video') as String;
-    if (t.statut == 'termine' && t.fichiers.isNotEmpty && tType == type) return t;
+    if (tType != type) continue;
+    if (t.statut == 'termine' && t.fichiers.isNotEmpty) return t;
     if (actifs.contains(t.statut) || t.statut == 'pause') return t;
   }
   return null;
@@ -606,8 +612,11 @@ class _Resultat extends StatelessWidget {
   final bool surChaineInterne;
   const _Resultat(this.e, {this.liste = const [], this.surChaineInterne = false});
 
-  void _ouvrir() {
+  void _ouvrir(BuildContext context) {
     gouts.signalEntree('clic', e);
+    if (surChaineInterne) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    }
     ouvrirLien(e.url!);
   }
 
@@ -721,7 +730,7 @@ class _Resultat extends StatelessWidget {
                       sousTitre: 'Analyser et choisir les options',
                       onTap: () {
                         Navigator.pop(ctx);
-                        _ouvrir();
+                        _ouvrir(context);
                       },
                     ),
                     if (!surChaineInterne && _peutOuvrirChaine(e))
@@ -781,7 +790,7 @@ class _Resultat extends StatelessWidget {
     return Verre(
       padding: const EdgeInsets.fromLTRB(10, 10, 0, 10),
       rayon: 20,
-      onTap: e.url == null ? null : _ouvrir,
+      onTap: e.url == null ? null : () => _ouvrir(context),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         GestureDetector(
           onTap: e.url == null
@@ -1058,7 +1067,7 @@ class _FeuilleApercuState extends State<_FeuilleApercu> {
           if (!e.direct) const SizedBox(width: 8),
           Expanded(
             child: BoutonGrad('Options', icone: Icons.download_rounded, onTap: () {
-              Navigator.of(context).pop();
+              Navigator.of(context).popUntil((r) => r.isFirst);
               gouts.signalEntree('clic', e);
               ouvrirLien(e.url!);
             }),

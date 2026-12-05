@@ -22,6 +22,7 @@ import '../moteur/natif.dart';
 import '../moteur/paroles.dart';
 import '../moteur/reglages.dart';
 import '../moteur/taches.dart';
+import 'etat.dart';
 import 'theme.dart';
 
 /// Profils d'égalisation 5 bandes (60 Hz, 230 Hz, 910 Hz, 3,6 kHz, 14 kHz) entre -1.0 et +1.0.
@@ -165,7 +166,7 @@ class MoteurAudio extends ChangeNotifier {
 
   void _ecouterCommandes() {
     _aboMedia ??= Natif.commandesMedia.listen((m) {
-      if (!actif) return;
+      if (!actif || lecteurVideoActif) return;
       switch (m.action) {
         case 'play':
           reprendre();

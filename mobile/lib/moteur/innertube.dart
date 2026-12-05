@@ -19,6 +19,8 @@ const _uaVisionOs =
 const _uaWeb =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36';
 const _uaAndroid = 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+const _uaAndroidVr =
+    'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
 const _uaIos = 'com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_5 like Mac OS X)';
 
 Json _ctxVisionOs([String? visitor]) => {
@@ -50,6 +52,22 @@ Json _ctxAndroid([String? visitor]) => {
         'clientVersion': '20.10.38',
         'androidSdkVersion': 30,
         'userAgent': _uaAndroid,
+        'hl': 'fr',
+        'gl': 'FR',
+        'visitorData': ?visitor,
+      },
+    };
+
+Json _ctxAndroidVr([String? visitor]) => {
+      'client': {
+        'clientName': 'ANDROID_VR',
+        'clientVersion': '1.60.19',
+        'deviceMake': 'Oculus',
+        'deviceModel': 'Quest 3',
+        'osName': 'Android',
+        'osVersion': '12L',
+        'androidSdkVersion': 32,
+        'userAgent': _uaAndroidVr,
         'hl': 'fr',
         'gl': 'FR',
         'visitorData': ?visitor,
@@ -300,10 +318,14 @@ Future<Json?> _appelNext(String videoId, {String? playlistId, String? visitor, D
 }
 
 /// Extrait une vidéo YouTube via `VISIONOS` + `visitorData` (et enrichit chapitres/date via `/next` en parallèle).
-/// En dernier recours (si `autoriserSecoursMobile == true`), interroge `IOS` (HLS) et `ANDROID` (MP4 360p).
-Future<ResultatExtraction> extraireVideo(String videoId, {bool autoriserSecoursMobile = false}) async {
+/// En dernier recours (si `autoriserSecoursMobile == true`), interroge `ANDROID_VR`, `IOS` (HLS) et `ANDROID` (MP4 360p).
+Future<ResultatExtraction> extraireVideo(
+  String videoId, {
+  bool autoriserSecoursMobile = false,
+  bool forcerVisiteur = false,
+}) async {
   if (!disponible) return const ResultatExtraction();
-  var vis = await visitorData();
+  var vis = await visitorData(forcer: forcerVisiteur);
   final nextFut = _appelNext(videoId, visitor: vis, timeout: const Duration(milliseconds: 2800));
 
   Future<Json> tenterVision(String? v) => _appelPlayer(
@@ -357,11 +379,17 @@ Future<ResultatExtraction> extraireVideo(String videoId, {bool autoriserSecoursM
   return echec;
 }
 
-/// Secours mobile direct (`ANDROID 20.10.38` + `IOS 21.26.4`) pour aperçu HLS et flux progressif sans cookies.
+/// Secours mobile direct (`ANDROID_VR` + `ANDROID` progressif + `IOS` HLS) sans cookies.
 Future<Json?> extraireSecoursMobile(String videoId, {Json? nextData, String? visitor}) async {
   if (!disponible) return null;
   final vis = visitor ?? await visitorData();
   final nextFut = nextData != null ? Future.value(nextData) : _appelNext(videoId, visitor: vis);
+  final vrFut = _appelPlayer(
+    videoId,
+    _ctxAndroidVr(vis),
+    {'User-Agent': _uaAndroidVr, 'X-Goog-Visitor-Id': ?vis},
+    timeout: const Duration(seconds: 7),
+  ).then<Json?>((v) => v).catchError((_) => null);
   final iosFut = _appelPlayer(
     videoId,
     _ctxIos(vis),
@@ -375,18 +403,28 @@ Future<Json?> extraireSecoursMobile(String videoId, {Json? nextData, String? vis
     timeout: const Duration(seconds: 7),
   ).then<Json?>((v) => v).catchError((_) => null);
 
-  final results = await Future.wait([iosFut, androidFut, nextFut]);
-  final ios = results[0];
-  final android = results[1];
-  final next = results[2];
+  final results = await Future.wait([vrFut, iosFut, androidFut, nextFut]);
+  final vr = results[0];
+  final ios = results[1];
+  final android = results[2];
+  final next = results[3];
 
-  // Préférence à iOS s'il expose hlsManifestUrl + formats, ou Android pour format progressif 18
-  final base = (android?['playabilityStatus']?['status'] == 'OK' ? android : null) ??
+  bool aDesFormatsUrl(Json? p) {
+    if (p?['playabilityStatus']?['status'] != 'OK') return false;
+    final sd = p?['streamingData'];
+    if (sd is! Map) return false;
+    final fmts = [...((sd['formats'] as List?) ?? const []), ...((sd['adaptiveFormats'] as List?) ?? const [])];
+    return fmts.any((f) => f is Map && f['url'] is String && (f['url'] as String).isNotEmpty);
+  }
+
+  // Priorité à ANDROID_VR (adaptatifs complets 206 OK), puis ANDROID (muxé 18), puis IOS (HLS).
+  final base = (aDesFormatsUrl(vr) ? vr : null) ??
+      (android?['playabilityStatus']?['status'] == 'OK' ? android : null) ??
       (ios?['playabilityStatus']?['status'] == 'OK' ? ios : null);
   if (base == null) return null;
 
-  final clientNom = identical(base, android) ? 'ANDROID' : 'IOS';
-  final ua = identical(base, android) ? _uaAndroid : _uaIos;
+  final clientNom = identical(base, vr) ? 'ANDROID_VR' : (identical(base, android) ? 'ANDROID' : 'IOS');
+  final ua = identical(base, vr) ? _uaAndroidVr : (identical(base, android) ? _uaAndroid : _uaIos);
   final info = construireInfoDepuisPlayer(
     base,
     urlOrigine: 'https://www.youtube.com/watch?v=$videoId',
@@ -395,7 +433,7 @@ Future<Json?> extraireSecoursMobile(String videoId, {Json? nextData, String? vis
     nextData: next,
     progressifsSeulementPourAdaptatifAndroid: identical(base, android),
   );
-  // Fusionne le manifeste HLS iOS s'il manque côté Android
+  // Fusionne le manifeste HLS iOS s'il manque côté Android/VR
   final hlsIos = ios?['streamingData']?['hlsManifestUrl'];
   if (hlsIos is String && hlsIos.isNotEmpty && info['manifest_url'] == null) {
     info['manifest_url'] = hlsIos;
@@ -488,9 +526,9 @@ Json construireInfoDepuisPlayer(
     if (url is! String || url.isEmpty) return;
     final mime = _parserMime(f['mimeType'] as String?);
     if (progressifsSeulementPourAdaptatifAndroid && !muxed) {
-      // Sur Android 20 sans PO Token, les adaptatifs (>7 Mo) font 403 : garder seulement < 6 Mo (courts clips) + muxé 18.
-      final len = int.tryParse('${f['contentLength'] ?? ''}') ?? 0;
-      if (len > 6 * 1024 * 1024) return;
+      // Sur Android 20 sans PO Token, les flux adaptatifs (même audio ~3 Mo) renvoient HTTP 403 :
+      // ne conserver que les flux progressifs muxés (ex. format 18).
+      return;
     }
     final itag = '${f['itag'] ?? ''}';
     final at = (f['audioTrack'] as Map?)?.cast<String, dynamic>();
@@ -557,12 +595,12 @@ Json construireInfoDepuisPlayer(
   final autoCaptions = <String, List<Json>>{};
   const languesAutoUtiles = {'fr', 'en', 'es', 'de', 'ar', 'pt', 'it', 'ja', 'ko', 'nl', 'ru', 'zh-Hans'};
 
-  List<Json> entreeCaption(String baseUrl, String? name) {
+  List<Json> entreeCaption(String baseUrl, String? name, {bool traduit = false}) {
     final sep = baseUrl.contains('?') ? '&' : '?';
     return [
-      {'ext': 'vtt', 'url': '$baseUrl${sep}fmt=vtt', 'name': ?name},
-      {'ext': 'srt', 'url': '$baseUrl${sep}fmt=srt', 'name': ?name},
-      {'ext': 'srv3', 'url': '$baseUrl${sep}fmt=srv3', 'name': ?name},
+      {'ext': 'vtt', 'url': '$baseUrl${sep}fmt=vtt', 'name': ?name, if (traduit) 'traduit': true},
+      {'ext': 'srt', 'url': '$baseUrl${sep}fmt=srt', 'name': ?name, if (traduit) 'traduit': true},
+      {'ext': 'srv3', 'url': '$baseUrl${sep}fmt=srv3', 'name': ?name, if (traduit) 'traduit': true},
     ];
   }
 
@@ -590,9 +628,9 @@ Json construireInfoDepuisPlayer(
         if (tr['languageCode'] is String) tr['languageCode'] as String: _texteRuns(tr['languageName']),
     };
     for (final code in languesAutoUtiles) {
-      if (!autoCaptions.containsKey(code) && dispo.containsKey(code)) {
+      if (!subtitles.containsKey(code) && !autoCaptions.containsKey(code) && dispo.containsKey(code)) {
         final sep = baseUrlOrigPourTrad.contains('?') ? '&' : '?';
-        autoCaptions[code] = entreeCaption('$baseUrlOrigPourTrad${sep}tlang=$code', dispo[code]);
+        autoCaptions[code] = entreeCaption('$baseUrlOrigPourTrad${sep}tlang=$code', dispo[code], traduit: true);
       }
     }
   }

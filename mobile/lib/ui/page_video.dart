@@ -177,14 +177,14 @@ class _PageVideoState extends State<PageVideo> {
     });
     try {
       final r = await analyse.analyser(liens.isNotEmpty ? liens.first : texte);
-      if (jeton == _jeton) setState(() => _resultat = r);
+      if (mounted && jeton == _jeton) setState(() => _resultat = r);
       if (r is analyse.ResumeVideo) {
         gouts.signal('analyse', url: r.url, titre: r.titre, chaine: r.chaine, chaineId: r.info['channel_id'] as String?);
       }
     } catch (e) {
-      if (jeton == _jeton) setState(() => _erreur = '$e');
+      if (mounted && jeton == _jeton) setState(() => _erreur = '$e');
     } finally {
-      if (jeton == _jeton) setState(() => _charge = false);
+      if (mounted && jeton == _jeton) setState(() => _charge = false);
     }
   }
 
@@ -390,17 +390,18 @@ class _VueVideoState extends State<_VueVideo> {
     if (reglages['paroles_audio'] == false) return;
     final v = widget.v;
     final st = v.sousTitres;
-    final vo = langues.base(v.originale ?? 'en');
+    final vo = langues.base(v.originale ?? (st.autoNatifs.isNotEmpty ? st.autoNatifs.first : 'en'));
     final pref = langues.base(reglages['langue_audio'] == 'original' ? vo : (reglages['langue_audio'] as String));
     if (st.manuels.isNotEmpty) {
       for (final m in st.manuels) {
         if (langues.memeLangue(m, vo) || langues.memeLangue(m, pref)) _sousTitres.add(m);
       }
       if (_sousTitres.isEmpty) _sousTitres.add(st.manuels.first);
-    } else if (st.auto) {
+    } else if (st.autoNatifs.isNotEmpty) {
+      // Pré-sélectionner uniquement la piste ASR native (HTTP 200) afin d'éviter les
+      // traductions tlang= fréquemment bloquées en HTTP 429 par YouTube.
       _stAuto = true;
-      _sousTitres.add(vo);
-      if (pref != vo && st.autoFr) _sousTitres.add(pref);
+      _sousTitres.add(st.autoNatifs.first);
     }
   }
 
@@ -621,9 +622,9 @@ class _VueVideoState extends State<_VueVideo> {
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 for (final code in <String>{
-                  langues.base(v.originale ?? 'en'),
-                  if (v.sousTitres.autoFr) 'fr',
-                  'en',
+                  ...v.sousTitres.autoNatifs,
+                  if (v.sousTitres.autoNatifs.isEmpty) langues.base(v.originale ?? 'en'),
+                  if (v.sousTitres.autoNatifs.isEmpty && v.sousTitres.autoFr) 'fr',
                 })
                   Puce(
                     '${langues.drapeau(code)} ${langues.nom(code)} (auto)',
@@ -725,19 +726,21 @@ class _VueVideoState extends State<_VueVideo> {
                     valueIndicatorColor: c.indigo,
                     valueIndicatorTextStyle: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
                   ),
-                  child: RangeSlider(
-                    values: RangeValues(
-                      _plageDebut.clamp(0.0, v.duree!.toDouble() - 1),
-                      _plageFin.clamp(_plageDebut + 1, v.duree!.toDouble()),
-                    ),
-                    min: 0,
-                    max: v.duree!.toDouble(),
-                    labels: RangeLabels(
-                      formaterHorodatage(_plageDebut.round()),
-                      formaterHorodatage(_plageFin.round()),
-                    ),
-                    onChanged: (plage) => _appliquerPlage(plage.start, plage.end, v.duree!),
-                  ),
+                  child: Builder(builder: (_) {
+                    final maxD = v.duree!.toDouble();
+                    final debut = _plageDebut.clamp(0.0, max(0.0, maxD - 1.0)).toDouble();
+                    final fin = _plageFin.clamp(min(maxD, debut + 1.0), maxD).toDouble();
+                    return RangeSlider(
+                      values: RangeValues(debut, fin),
+                      min: 0,
+                      max: maxD,
+                      labels: RangeLabels(
+                        formaterHorodatage(debut.round()),
+                        formaterHorodatage(fin.round()),
+                      ),
+                      onChanged: (plage) => _appliquerPlage(plage.start, plage.end, v.duree!),
+                    );
+                  }),
                 ),
                 ValueListenableBuilder<Duration?>(
                   valueListenable: _positionApercu,

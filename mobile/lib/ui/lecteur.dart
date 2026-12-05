@@ -344,6 +344,7 @@ class _LecteurState extends State<Lecteur> with SingleTickerProviderStateMixin, 
   @override
   void initState() {
     super.initState();
+    lecteurVideoActif = true;
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _lireLuminositeSysteme();
@@ -352,6 +353,7 @@ class _LecteurState extends State<Lecteur> with SingleTickerProviderStateMixin, 
     _abos.add(Natif.pipEtat.listen((v) {
       if (mounted) setState(() => _pip = v);
     }));
+    _abos.add(Natif.ecranEteint.listen((_) => _pauserPourVeille()));
     _charger();
   }
 
@@ -381,15 +383,38 @@ class _LecteurState extends State<Lecteur> with SingleTickerProviderStateMixin, 
     }
   }
 
+  void _pauserPourVeille() {
+    // Un fichier audio seul continue en veille ; une vidéo doit toujours s'arrêter
+    // lorsque l'écran s'éteint ou que l'app passe en arrière-plan hors PiP.
+    if (_audio) return;
+    _annulerCompte();
+    final c = _ctrl;
+    if (c != null && c.value.isInitialized) {
+      _memoriserPosition();
+      if (c.value.isPlaying) {
+        c.pause();
+      }
+    }
+    _enLecture = false;
+    WakelockPlus.disable();
+    Natif.mediaArreter();
+    if (mounted) setState(() => _controles = true);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _lireVolumeSysteme();
+    } else if (state == AppLifecycleState.paused) {
+      // Sur Android, en PiP visible l'app reste en `inactive` (pas `paused`) ;
+      // `paused` correspond à l'écran éteint, verrouillé, ou l'app masquée hors PiP.
+      _pauserPourVeille();
     }
   }
 
   @override
   void dispose() {
+    lecteurVideoActif = false;
     WidgetsBinding.instance.removeObserver(this);
     _memoriserPosition();
     _masquer?.cancel();
@@ -420,6 +445,7 @@ class _LecteurState extends State<Lecteur> with SingleTickerProviderStateMixin, 
       c?.dispose();
     }
     Natif.luminosite(-1);
+    Natif.orientationLecteur(-1);
     SystemChrome.setPreferredOrientations([]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();

@@ -160,28 +160,32 @@ class _EcranCodeState extends State<EcranCode> {
 }
 
 /// Demande un nouveau code (4 à 6 chiffres) ; null si annulé.
-Future<String?> demanderNouveauCode(BuildContext context) {
+Future<String?> demanderNouveauCode(BuildContext context) async {
   final ctrl = TextEditingController();
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Nouveau code'),
-      content: TextField(
-        controller: ctrl,
-        autofocus: true,
-        obscureText: true,
-        keyboardType: TextInputType.number,
-        maxLength: 6,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        decoration: const InputDecoration(hintText: '4 à 6 chiffres'),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-        TextButton(
-          onPressed: () => ctrl.text.length >= 4 ? Navigator.pop(ctx, ctrl.text) : null,
-          child: const Text('Enregistrer'),
+  try {
+    return await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nouveau code'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          obscureText: true,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: const InputDecoration(hintText: '4 à 6 chiffres'),
         ),
-      ],
-    ),
-  );
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+          TextButton(
+            onPressed: () => ctrl.text.length >= 4 ? Navigator.pop(ctx, ctrl.text) : null,
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      ),
+    );
+  } finally {
+    ctrl.dispose();
+  }
 }

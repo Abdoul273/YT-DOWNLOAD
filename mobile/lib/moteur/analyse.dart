@@ -29,11 +29,11 @@ class ErreurAnalyse implements Exception {
   String toString() => message;
 }
 
-List<String> _argsClientsYoutube(String url, List<String> extra) {
+List<String> argsClientsYoutube(String url, [List<String> extra = const []]) {
   final dejaClient = extra.any((a) => a.contains('player_client='));
   final estYt = innertube.estHoteYoutube(url) || url.startsWith('ytsearch');
   if (!estYt || reglages.aDesCookies || dejaClient) return const [];
-  return ['--extractor-args', 'youtube:player_client=web_embedded,tv_downgraded,android_vr,web'];
+  return ['--extractor-args', 'youtube:player_client=android_vr,web_embedded,web'];
 }
 
 Future<Json> _extraire(String url, List<String> extra) async {
@@ -43,7 +43,7 @@ Future<Json> _extraire(String url, List<String> extra) async {
     // date de publication dans les recherches/playlists
     '--extractor-args', 'youtubetab:approximate_date',
     ...reglages.argsAuth(),
-    ..._argsClientsYoutube(url, extra),
+    ...argsClientsYoutube(url, extra),
     ...extra,
     url,
   ]);
@@ -84,7 +84,7 @@ Future<Json> infoComplete(String url, {bool frais = false, bool clientSecours = 
     final vid = innertube.extraireIdVideo(url);
     if (vid != null && innertube.disponible && !reglages.aDesCookies && !clientSecours) {
       try {
-        final direct = await innertube.extraireVideo(vid);
+        final direct = await innertube.extraireVideo(vid, forcerVisiteur: frais);
         if (direct.ok) {
           _mettreEnCache(url, direct.info!);
           return direct.info!;
@@ -123,7 +123,13 @@ Json? infoEnCache(String url) {
   return ent.$2;
 }
 
-void oublier(String url) => _cache.remove(url);
+void oublier(String url) {
+  _cache.remove(url);
+  final norm = normaliserUrl(url);
+  _cache.remove(norm);
+  final vid = innertube.extraireIdVideo(norm);
+  if (vid != null) _cache.remove('https://www.youtube.com/watch?v=$vid');
+}
 
 String? miniature(Json e) {
   if (e['thumbnail'] is String) return e['thumbnail'];
@@ -951,5 +957,5 @@ Future<Json> infoApercuSecours(String url) async {
     final rapide = await innertube.extraireSecoursMobile(vid);
     if (rapide != null) return rapide;
   }
-  return _extraire(url, ['--no-playlist', '--extractor-args', 'youtube:player_client=android_vr,web_embedded,tv_downgraded']);
+  return _extraire(url, ['--no-playlist', '--extractor-args', 'youtube:player_client=android_vr,web_embedded,web']);
 }
